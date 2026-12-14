@@ -1,4 +1,4 @@
-.PHONY: all install build generate init format validate docs
+.PHONY: all install build generate init format validate docs validor
 
 all: build init format validate docs
 	@echo "Cleaning up initialization files..."
@@ -12,17 +12,28 @@ TEST_ARGS := $(if $(skip-destroy),-skip-destroy=$(skip-destroy)) \
              $(if $(example),-example=$(example)) \
              $(if $(local),-local=$(local))
 
-test:
-	cd tests && go test -v -timeout 60m -run '^TestApplyNoError$$' -args $(TEST_ARGS) .
+# Tests run with validor's runner, built from the validor module itself, so this
+# repository has no Go code. Bump VALIDOR_VERSION to pick up validor fixes.
+VALIDOR_VERSION ?= v1.21.0
+VALIDOR = $(shell go env GOPATH)/bin/validor-$(VALIDOR_VERSION).test
 
-test-sequential:
-	cd tests && go test -v -timeout 60m -run '^TestApplyAllSequential$$' -args $(TEST_ARGS) .
+validor:
+	go mod download github.com/cloudnationhq/az-cn-go-validor@$(VALIDOR_VERSION)
+	mkdir -p "$(dir $(VALIDOR))"
+	go test -C "$$(go env GOMODCACHE)/github.com/cloudnationhq/az-cn-go-validor@$(VALIDOR_VERSION)/runner" \
+		-tags validor_runner -c -o "$(VALIDOR)" .
 
-test-parallel:
-	cd tests && go test -v -timeout 60m -run '^TestApplyAllParallel$$' -args $(TEST_ARGS) .
+test: validor
+	"$(VALIDOR)" -mode single -test.timeout 60m $(TEST_ARGS)
 
-test-local:
-	cd tests && go test -v -timeout 60m -run '^TestApplyAllLocal$$' -args $(TEST_ARGS) .
+test-sequential: validor
+	"$(VALIDOR)" -mode sequential -test.timeout 60m $(TEST_ARGS)
+
+test-parallel: validor
+	"$(VALIDOR)" -mode parallel -test.timeout 60m $(TEST_ARGS)
+
+test-local: validor
+	"$(VALIDOR)" -mode local -test.timeout 60m $(TEST_ARGS)
 
 install:
 	@command -v terraform >/dev/null 2>&1 || go install github.com/hashicorp/terraform@v1.2.5
